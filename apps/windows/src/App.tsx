@@ -116,6 +116,10 @@ function MainView() {
     try {
       const saved = await api.saveSettings(next);
       setStatus((current) => (current ? { ...current, settings: saved } : current));
+      if (statusRef.current?.hotkeyError) {
+        const { hotkeyError } = await api.getAppStatus();
+        setStatus((current) => (current ? { ...current, hotkeyError } : current));
+      }
     } catch (caught) {
       setError(errorMessage(caught));
       await refresh();
@@ -332,6 +336,16 @@ function MainView() {
           <div className="banner warning">
             <AlertTriangle size={18} />
             <span>{status.devicesError}</span>
+          </div>
+        ) : null}
+
+        {status.hotkeyError ? (
+          <div className="banner warning">
+            <AlertTriangle size={18} />
+            <span>
+              The shortcut {status.settings.hotkey.shortcut} is not active: {status.hotkeyError}.
+              Choose another one under Hotkey, or start dictation from this window.
+            </span>
           </div>
         ) : null}
 

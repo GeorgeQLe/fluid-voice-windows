@@ -2,7 +2,7 @@ use crate::{
     audio::AudioCaptureService,
     enhancement::EnhancementService,
     history::HistoryStore,
-    hotkey::HotkeyService,
+    hotkey::{registration_outcome, HotkeyService},
     model_catalog::ModelCatalog,
     secrets::SecretStore,
     settings::{AppSettings, SettingsStore},
@@ -28,6 +28,7 @@ pub struct AppState {
     pub transcription: WhisperTranscriptionProvider,
     pub enhancement: EnhancementService,
     pub hotkeys: HotkeyService,
+    hotkey_error: RwLock<Option<String>>,
     pub insertion: TextInsertionService,
     pub secrets: SecretStore,
     pub downloads: DownloadRegistry,
@@ -42,8 +43,9 @@ impl AppState {
         let models = ModelCatalog::new(&data_dir);
         let transcription = WhisperTranscriptionProvider::new(models.clone());
         let hotkeys = HotkeyService::new(app_handle);
-        hotkeys
-            .apply(&settings.hotkey)
+        // Another program may already own the shortcut. The app still has to start, or
+        // there would be no way to choose a different one.
+        let hotkey_error = registration_outcome(hotkeys.apply(&settings.hotkey), false)
             .map_err(|error| error.to_string())?;
 
         Ok(Self {
@@ -55,6 +57,7 @@ impl AppState {
             transcription,
             enhancement: EnhancementService::new(),
             hotkeys,
+            hotkey_error: RwLock::new(hotkey_error),
             insertion: TextInsertionService::default(),
             secrets: SecretStore::default(),
             downloads: DownloadRegistry::default(),
@@ -66,9 +69,14 @@ impl AppState {
     }
 
     pub fn replace_settings(&self, settings: AppSettings) -> Result<AppSettings, String> {
-        self.hotkeys
-            .apply(&settings.hotkey)
-            .map_err(|error| error.to_string())?;
+        let shortcut_changed = self.read_settings()?.hotkey != settings.hotkey;
+        let hotkey_error =
+            registration_outcome(self.hotkeys.apply(&settings.hotkey), shortcut_changed)
+                .map_err(|error| error.to_string())?;
+        *self
+            .hotkey_error
+            .write()
+            .map_err(|_| "hotkey error lock was poisoned".to_string())? = hotkey_error;
         self.settings_store
             .save(&settings)
             .map_err(|error| error.to_string())?;
@@ -76,6 +84,14 @@ impl AppState {
         let mut guard = self.write_settings()?;
         *guard = settings.clone();
         Ok(settings)
+    }
+
+    /// Why the saved shortcut is not active, if it could not be registered.
+    pub fn hotkey_error(&self) -> Result<Option<String>, String> {
+        self.hotkey_error
+            .read()
+            .map(|error| error.clone())
+            .map_err(|_| "hotkey error lock was poisoned".to_string())
     }
 
     fn read_settings(&self) -> Result<RwLockReadGuard<'_, AppSettings>, String> {
