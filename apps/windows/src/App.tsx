@@ -1,4 +1,4 @@
-import { listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AlertTriangle,
@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./tauri";
+import { createRecordingControls, type RecordingRequest } from "./recording-controls";
 import type {
   AppSettings,
   AppStatus,
@@ -60,6 +61,29 @@ function MainView() {
   const statusRef = useRef<AppStatus | null>(null);
   const busyRef = useRef<string | null>(null);
 
+  // One owner for the transcript, including requests from the overlay.
+  const controls = useMemo(() => createRecordingControls({
+    currentId: () => statusRef.current?.recording?.id,
+    finish: () => api.finishDictation(true),
+    cancel: () => api.cancelDictation(),
+    begin: (action) => {
+      setBusy(action === "finish" ? "Transcribing" : "Canceling");
+      setError(null);
+    },
+    stopped: (result) => {
+      setStatus((current) => current ? { ...current, recording: null } : current);
+      if (result) {
+        setLastResult(result);
+        if (result.insertionError || result.historyError || result.enhancementError) {
+          setActiveTab("dictation");
+        }
+      }
+    },
+    refresh,
+    failed: (caught) => setError(errorMessage(caught)),
+    done: () => setBusy(null)
+  }), []);
+
   useEffect(() => {
     void refresh();
     const unlistenProgress = listen<ModelDownloadProgress>("model-download-progress", (event) => {
@@ -71,9 +95,14 @@ function MainView() {
     const unlistenHotkey = listen("dictation-hotkey-toggle", () => {
       void handleHotkeyToggle();
     });
+    const unlistenOverlay = getCurrentWindow().listen<RecordingRequest>(
+      "dictation-control",
+      ({ payload }) => void controls.request(payload)
+    );
     return () => {
       void unlistenProgress.then((dispose) => dispose());
       void unlistenHotkey.then((dispose) => dispose());
+      void unlistenOverlay.then((dispose) => dispose());
     };
   }, []);
 
@@ -90,8 +119,8 @@ function MainView() {
     setError(null);
     try {
       const nextStatus = await api.getAppStatus();
-      const entries = await api.listHistory(nextStatus.settings.history.maxItems);
       setStatus(nextStatus);
+      const entries = await api.listHistory(nextStatus.settings.history.maxItems);
       setHistory(entries);
     } catch (caught) {
       setError(errorMessage(caught));
@@ -105,7 +134,7 @@ function MainView() {
     if (!currentStatus || busyRef.current) return;
 
     if (currentStatus.recording) {
-      await finishDictation(true);
+      await controls.request({ action: "finish", recordingId: currentStatus.recording.id });
     } else {
       await startDictation();
     }
@@ -123,6 +152,11 @@ function MainView() {
   }
 
   async function startDictation() {
+    if (controls.pending()) return;
+    if (controls.needsRecovery()) {
+      setActiveTab("dictation");
+      return;
+    }
     setBusy("Recording");
     setError(null);
     setLastResult(null);
@@ -136,33 +170,6 @@ function MainView() {
     }
   }
 
-  async function finishDictation(insert: boolean) {
-    setBusy("Transcribing");
-    setError(null);
-    try {
-      const result = await api.finishDictation(insert);
-      setLastResult(result);
-      await refresh();
-    } catch (caught) {
-      setError(errorMessage(caught));
-      setStatus((current) => (current ? { ...current, recording: null } : current));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function cancelDictation() {
-    setBusy("Canceling");
-    setError(null);
-    try {
-      await api.cancelDictation();
-      setStatus((current) => (current ? { ...current, recording: null } : current));
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
-      setBusy(null);
-    }
-  }
 
   async function downloadModel(model: ModelCacheStatus) {
     const modelId = model.model.id;
@@ -339,9 +346,13 @@ function MainView() {
           <DictationPanel
             status={status}
             lastResult={lastResult}
+            onDismiss={controls.needsRecovery() ? () => {
+              controls.acknowledgeTranscript();
+              setLastResult(null);
+            } : undefined}
             onStart={startDictation}
-            onFinish={finishDictation}
-            onCancel={cancelDictation}
+            onFinish={() => controls.request({ action: "finish", recordingId: status.recording?.id })}
+            onCancel={() => controls.request({ action: "cancel", recordingId: status.recording?.id })}
             onSettings={persistSettings}
           />
         ) : null}
@@ -380,6 +391,7 @@ function MainView() {
 function DictationPanel({
   status,
   lastResult,
+  onDismiss,
   onStart,
   onFinish,
   onCancel,
@@ -387,13 +399,23 @@ function DictationPanel({
 }: {
   status: AppStatus;
   lastResult: DictationResult | null;
+  onDismiss: (() => void) | undefined;
   onStart: () => Promise<void>;
-  onFinish: (insert: boolean) => Promise<void>;
+  onFinish: () => Promise<void>;
   onCancel: () => Promise<void>;
   onSettings: (settings: AppSettings) => Promise<void>;
 }) {
   const { settings } = status;
   const isRecording = Boolean(status.recording);
+  const transcript = useRef<HTMLTextAreaElement>(null);
+  const warning = Boolean(lastResult?.insertionError || lastResult?.historyError || lastResult?.enhancementError);
+
+  useEffect(() => {
+    if (warning) {
+      transcript.current?.focus();
+      transcript.current?.scrollIntoView({ block: "center" });
+    }
+  }, [lastResult, warning]);
 
   return (
     <div className="sectionGrid">
@@ -413,13 +435,13 @@ function DictationPanel({
 
         <div className="buttonRow">
           {!isRecording ? (
-            <button className="primaryButton" type="button" onClick={onStart}>
+            <button className="primaryButton" type="button" disabled={Boolean(onDismiss)} onClick={onStart}>
               <Mic size={18} />
               Start
             </button>
           ) : (
             <>
-              <button className="primaryButton" type="button" onClick={() => onFinish(true)}>
+              <button className="primaryButton" type="button" onClick={onFinish}>
                 <Square size={18} />
                 Finish
               </button>
@@ -561,11 +583,29 @@ function DictationPanel({
       </section>
 
       {lastResult ? (
-        <section className="panel wide">
-          <PanelHeading icon={CheckCircle2} title="Last Dictation" />
-          <textarea className="transcriptBox" readOnly value={lastResult.finalText} />
+        <section className="panel wide" style={warning ? { order: -1 } : undefined}>
+          <PanelHeading icon={warning ? AlertTriangle : CheckCircle2} title="Last Dictation" />
+          <textarea ref={transcript} className="transcriptBox" readOnly value={lastResult.finalText} />
           {lastResult.enhancementError ? (
             <p className="inlineWarning">{lastResult.enhancementError}</p>
+          ) : null}
+          {lastResult.insertionError ? (
+            <p className="inlineWarning">
+              Text insertion failed. {lastResult.insertionError}
+            </p>
+          ) : null}
+          {lastResult.historyError ? (
+            <p className="inlineWarning">History could not be saved. {lastResult.historyError}</p>
+          ) : null}
+          {onDismiss ? (
+            <>
+              <p className="inlineWarning" role="alert">
+                This is the only copy. Copy the text before dismissing it to start another recording.
+              </p>
+              <button type="button" className="secondaryButton" onClick={onDismiss}>
+                Dismiss transcript
+              </button>
+            </>
           ) : null}
         </section>
       ) : null}
@@ -845,17 +885,14 @@ function OverlayView() {
     return () => window.clearInterval(timer);
   }, []);
 
-  async function finish() {
+  async function request(action: RecordingRequest["action"]) {
+    if (!snapshot) return;
+    setError(null);
     try {
-      await api.finishDictation(true);
-    } catch (caught) {
-      setError(errorMessage(caught));
-    }
-  }
-
-  async function cancel() {
-    try {
-      await api.cancelDictation();
+      // No transcript crosses the event bus. The main window owns the command.
+      await emitTo({ kind: "Window", label: "main" }, "dictation-control", {
+        action, recordingId: snapshot.id
+      });
     } catch (caught) {
       setError(errorMessage(caught));
     }
@@ -875,10 +912,10 @@ function OverlayView() {
         </div>
       </div>
       <div className="overlayActions">
-        <button className="iconButton" type="button" onClick={finish} title="Finish">
+        <button className="iconButton" type="button" disabled={!snapshot} onClick={() => request("finish")} title="Finish">
           <Square size={18} />
         </button>
-        <button className="iconButton danger" type="button" onClick={cancel} title="Cancel">
+        <button className="iconButton danger" type="button" disabled={!snapshot} onClick={() => request("cancel")} title="Cancel">
           <X size={18} />
         </button>
       </div>
