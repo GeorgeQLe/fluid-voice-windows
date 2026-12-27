@@ -60,6 +60,24 @@ pub fn run() {
             setup_tray(app)?;
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // The overlay routes recording controls to the main webview.
+                // Keep it alive while recording. Tray Quit still exits the app.
+                if window.label() == "main"
+                    && window
+                        .state::<AppState>()
+                        .audio
+                        .snapshot()
+                        .ok()
+                        .flatten()
+                        .is_some()
+                {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running FluidVoice");
 }
