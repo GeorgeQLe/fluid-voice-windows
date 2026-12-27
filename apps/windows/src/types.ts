@@ -101,6 +101,7 @@ export interface AppStatus {
   settings: AppSettings;
   devices: AudioInputDevice[];
   devicesError: string | null;
+  hotkeyError: string | null;
   models: ModelCacheStatus[];
   recording: RecordingSnapshot | null;
   openaiSecret: SecretStatus;

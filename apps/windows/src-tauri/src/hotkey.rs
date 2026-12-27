@@ -117,6 +117,22 @@ impl HotkeyService {
     }
 }
 
+/// Decides what a failed registration means when settings are saved.
+///
+/// A new shortcut that cannot be registered is refused. A shortcut that was already
+/// unavailable must not stop the other settings from being saved, so its error is kept
+/// for display instead.
+pub fn registration_outcome<T>(
+    result: Result<T, HotkeyError>,
+    shortcut_changed: bool,
+) -> Result<Option<String>, HotkeyError> {
+    match result {
+        Ok(_) => Ok(None),
+        Err(error) if shortcut_changed => Err(error),
+        Err(error) => Ok(Some(error.to_string())),
+    }
+}
+
 fn registration_for(
     settings: &HotkeySettings,
     status: HotkeyRegistrationStatus,
@@ -377,5 +393,28 @@ mod tests {
     #[test]
     fn accepts_modifier_plus_key() {
         assert!(validate_shortcut("Ctrl+Alt+Space").is_ok());
+    }
+
+    fn shortcut_in_use() -> Result<(), HotkeyError> {
+        Err(HotkeyError::RegistrationFailed("in use".to_string()))
+    }
+
+    #[test]
+    fn unavailable_saved_shortcut_is_reported_but_not_fatal() {
+        let error = registration_outcome(shortcut_in_use(), false).unwrap();
+        assert_eq!(
+            error.as_deref(),
+            Some("failed to register global hotkey: in use")
+        );
+    }
+
+    #[test]
+    fn unavailable_new_shortcut_is_refused() {
+        assert!(registration_outcome(shortcut_in_use(), true).is_err());
+    }
+
+    #[test]
+    fn successful_registration_clears_the_error() {
+        assert_eq!(registration_outcome(Ok(()), false).unwrap(), None);
     }
 }

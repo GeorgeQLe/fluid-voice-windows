@@ -22,6 +22,7 @@ pub struct AppStatus {
     pub settings: AppSettings,
     pub devices: Vec<AudioInputDevice>,
     pub devices_error: Option<String>,
+    pub hotkey_error: Option<String>,
     pub models: Vec<ModelCacheStatus>,
     pub recording: Option<RecordingSnapshot>,
     pub openai_secret: SecretStatus,
@@ -60,6 +61,7 @@ pub fn get_app_status(state: State<'_, AppState>) -> Result<AppStatus, String> {
         settings,
         devices,
         devices_error,
+        hotkey_error: state.hotkey_error()?,
         models: state.models.list().map_err(|error| error.to_string())?,
         recording: state.audio.snapshot().map_err(|error| error.to_string())?,
         openai_secret: state
