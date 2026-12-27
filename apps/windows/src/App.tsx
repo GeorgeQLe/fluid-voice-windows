@@ -153,6 +153,10 @@ function MainView() {
 
   async function startDictation() {
     if (controls.pending()) return;
+    if (controls.needsRecovery()) {
+      setActiveTab("dictation");
+      return;
+    }
     setBusy("Recording");
     setError(null);
     setLastResult(null);
@@ -342,6 +346,10 @@ function MainView() {
           <DictationPanel
             status={status}
             lastResult={lastResult}
+            onDismiss={controls.needsRecovery() ? () => {
+              controls.acknowledgeTranscript();
+              setLastResult(null);
+            } : undefined}
             onStart={startDictation}
             onFinish={() => controls.request({ action: "finish", recordingId: status.recording?.id })}
             onCancel={() => controls.request({ action: "cancel", recordingId: status.recording?.id })}
@@ -383,6 +391,7 @@ function MainView() {
 function DictationPanel({
   status,
   lastResult,
+  onDismiss,
   onStart,
   onFinish,
   onCancel,
@@ -390,6 +399,7 @@ function DictationPanel({
 }: {
   status: AppStatus;
   lastResult: DictationResult | null;
+  onDismiss: (() => void) | undefined;
   onStart: () => Promise<void>;
   onFinish: () => Promise<void>;
   onCancel: () => Promise<void>;
@@ -397,6 +407,15 @@ function DictationPanel({
 }) {
   const { settings } = status;
   const isRecording = Boolean(status.recording);
+  const transcript = useRef<HTMLTextAreaElement>(null);
+  const warning = Boolean(lastResult?.insertionError || lastResult?.historyError || lastResult?.enhancementError);
+
+  useEffect(() => {
+    if (warning) {
+      transcript.current?.focus();
+      transcript.current?.scrollIntoView({ block: "center" });
+    }
+  }, [lastResult, warning]);
 
   return (
     <div className="sectionGrid">
@@ -416,7 +435,7 @@ function DictationPanel({
 
         <div className="buttonRow">
           {!isRecording ? (
-            <button className="primaryButton" type="button" onClick={onStart}>
+            <button className="primaryButton" type="button" disabled={Boolean(onDismiss)} onClick={onStart}>
               <Mic size={18} />
               Start
             </button>
@@ -564,19 +583,29 @@ function DictationPanel({
       </section>
 
       {lastResult ? (
-        <section className="panel wide">
-          <PanelHeading icon={CheckCircle2} title="Last Dictation" />
-          <textarea className="transcriptBox" readOnly value={lastResult.finalText} />
+        <section className="panel wide" style={warning ? { order: -1 } : undefined}>
+          <PanelHeading icon={warning ? AlertTriangle : CheckCircle2} title="Last Dictation" />
+          <textarea ref={transcript} className="transcriptBox" readOnly value={lastResult.finalText} />
           {lastResult.enhancementError ? (
             <p className="inlineWarning">{lastResult.enhancementError}</p>
           ) : null}
           {lastResult.insertionError ? (
             <p className="inlineWarning">
-              The text was not inserted, copy it from here: {lastResult.insertionError}
+              Text insertion failed. {lastResult.insertionError}
             </p>
           ) : null}
           {lastResult.historyError ? (
-            <p className="inlineWarning">Not saved to history: {lastResult.historyError}</p>
+            <p className="inlineWarning">History could not be saved. {lastResult.historyError}</p>
+          ) : null}
+          {onDismiss ? (
+            <>
+              <p className="inlineWarning" role="alert">
+                This is the only copy. Copy the text before dismissing it to start another recording.
+              </p>
+              <button type="button" className="secondaryButton" onClick={onDismiss}>
+                Dismiss transcript
+              </button>
+            </>
           ) : null}
         </section>
       ) : null}

@@ -62,17 +62,9 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                // The overlay routes recording controls to the main webview.
-                // Keep it alive while recording. Tray Quit still exits the app.
-                if window.label() == "main"
-                    && window
-                        .state::<AppState>()
-                        .audio
-                        .snapshot()
-                        .ok()
-                        .flatten()
-                        .is_some()
-                {
+                // The main webview owns the hotkey and any pending transcript,
+                // even after capture stops. Tray Quit still exits the app.
+                if window.label() == "main" {
                     api.prevent_close();
                     let _ = window.hide();
                 }

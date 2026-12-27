@@ -14,6 +14,12 @@ pub struct Delivery {
     pub history_error: Option<String>,
 }
 
+impl Delivery {
+    pub fn has_errors(&self) -> bool {
+        self.insertion_error.is_some() || self.history_error.is_some()
+    }
+}
+
 /// Inserts the text, then records it in the history.
 ///
 /// By this point the recording is gone, so the transcript is the only copy of what was
@@ -71,6 +77,17 @@ mod tests {
 
     fn failing_insert(_: &str) -> Result<InsertionResult, TextInsertionError> {
         Err(TextInsertionError::UnsupportedPlatform)
+    }
+
+    #[test]
+    fn either_delivery_error_needs_the_main_window() {
+        let mut delivery = Delivery::default();
+        assert!(!delivery.has_errors());
+        delivery.insertion_error = Some("insertion failed".into());
+        assert!(delivery.has_errors());
+        delivery.insertion_error = None;
+        delivery.history_error = Some("history failed".into());
+        assert!(delivery.has_errors());
     }
 
     #[test]

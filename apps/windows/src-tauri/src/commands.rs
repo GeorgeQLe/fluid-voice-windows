@@ -181,6 +181,11 @@ pub async fn finish_dictation(
         &settings.history,
     );
 
+    // Wait until insertion has finished before changing the foreground window.
+    if delivery.has_errors() || enhancement_error.is_some() {
+        crate::show_main_window(&app);
+    }
+
     Ok(DictationResult {
         transcript,
         final_text,

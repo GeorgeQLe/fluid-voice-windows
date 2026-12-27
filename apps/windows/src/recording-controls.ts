@@ -19,9 +19,14 @@ interface RecordingHandlers {
 export function createRecordingControls(handlers: RecordingHandlers) {
   let pending = false;
   let completed: string | undefined;
+  let needsRecovery = false;
 
   return {
     pending: () => pending,
+    needsRecovery: () => needsRecovery,
+    acknowledgeTranscript() {
+      needsRecovery = false;
+    },
     async request({ action, recordingId }: RecordingRequest) {
       if (!recordingId || recordingId !== handlers.currentId()) return;
       if (pending || recordingId === completed) return;
@@ -32,7 +37,8 @@ export function createRecordingControls(handlers: RecordingHandlers) {
         if (action === "finish") {
           const result = await handlers.finish();
           completed = recordingId;
-          // Preserve the result even if history is disabled or refreshing it fails.
+          // Protect the only copy against the next hotkey, even before React rerenders.
+          needsRecovery = Boolean(result.insertionError && !result.historyId);
           handlers.stopped(result);
           await handlers.refresh();
         } else {
