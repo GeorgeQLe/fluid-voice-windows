@@ -1,5 +1,6 @@
 use crate::{
     audio::{AudioInputDevice, RecordingSnapshot},
+    delivery::deliver,
     enhancement::{provider_key, EnhancementResult},
     history::HistoryEntry,
     model_catalog::ModelCacheStatus,
@@ -37,7 +38,9 @@ pub struct DictationResult {
     pub enhancement: Option<EnhancementResult>,
     pub enhancement_error: Option<String>,
     pub insertion: Option<InsertionResult>,
+    pub insertion_error: Option<String>,
     pub history_id: Option<Uuid>,
+    pub history_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,59 +151,45 @@ pub async fn finish_dictation(
 
     if settings.enhancement.enabled {
         let key = provider_key(&settings.enhancement.provider);
-        let secret = state.secrets.get(key).map_err(|error| error.to_string())?;
-        match state
-            .enhancement
-            .enhance(&transcript.raw_text, &settings, secret)
-            .await
-        {
-            Ok(result) => {
-                final_text = result.text.clone();
-                enhancement = Some(result);
-            }
+        match state.secrets.get(key) {
+            Ok(secret) => match state
+                .enhancement
+                .enhance(&transcript.raw_text, &settings, secret)
+                .await
+            {
+                Ok(result) => {
+                    final_text = result.text.clone();
+                    enhancement = Some(result);
+                }
+                Err(error) => {
+                    enhancement_error = Some(error.to_string());
+                }
+            },
             Err(error) => {
                 enhancement_error = Some(error.to_string());
             }
         }
     }
 
-    let insertion = if insert {
-        Some(
-            state
-                .insertion
-                .insert(&final_text, &settings.insertion)
-                .map_err(|error| error.to_string())?,
-        )
-    } else {
-        None
-    };
-
-    let mut history_id = None;
-    if settings.history.enabled {
-        let entry = HistoryEntry::new(
-            transcript.raw_text.clone(),
-            final_text.clone(),
-            transcript.model_id.clone(),
-            enhancement.as_ref().map(|result| result.provider.clone()),
-            insertion
-                .as_ref()
-                .map(|result| result.success)
-                .unwrap_or(false),
-        );
-        history_id = Some(entry.id);
-        state
-            .history_store
-            .append(entry, settings.history.max_items)
-            .map_err(|error| error.to_string())?;
-    }
+    let delivery = deliver(
+        &transcript.raw_text,
+        &final_text,
+        &transcript.model_id,
+        enhancement.as_ref().map(|result| result.provider.clone()),
+        insert.then_some(|text: &str| state.insertion.insert(text, &settings.insertion)),
+        &state.history_store,
+        &settings.history,
+    );
 
     Ok(DictationResult {
         transcript,
         final_text,
         enhancement,
         enhancement_error,
-        insertion,
-        history_id,
+        insertion: delivery.insertion,
+        insertion_error: delivery.insertion_error,
+        history_id: delivery.history_id,
+        history_error: delivery.history_error,
     })
 }
 

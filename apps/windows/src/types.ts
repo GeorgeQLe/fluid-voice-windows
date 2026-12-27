@@ -135,7 +135,9 @@ export interface DictationResult {
   enhancement: EnhancementResult | null;
   enhancementError: string | null;
   insertion: InsertionResult | null;
+  insertionError: string | null;
   historyId: string | null;
+  historyError: string | null;
 }
 
 export interface HistoryEntry {

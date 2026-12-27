@@ -1,5 +1,6 @@
 mod audio;
 mod commands;
+mod delivery;
 mod enhancement;
 mod history;
 mod hotkey;

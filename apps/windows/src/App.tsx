@@ -567,6 +567,14 @@ function DictationPanel({
           {lastResult.enhancementError ? (
             <p className="inlineWarning">{lastResult.enhancementError}</p>
           ) : null}
+          {lastResult.insertionError ? (
+            <p className="inlineWarning">
+              The text was not inserted, copy it from here: {lastResult.insertionError}
+            </p>
+          ) : null}
+          {lastResult.historyError ? (
+            <p className="inlineWarning">Not saved to history: {lastResult.historyError}</p>
+          ) : null}
         </section>
       ) : null}
     </div>
